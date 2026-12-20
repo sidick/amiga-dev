@@ -1,18 +1,11 @@
 # syntax=docker/dockerfile:1
 #
 # Tool layer: everything downstream Amiga project CI needs beyond the raw
-# m68k cross-compiler. The compiler-base image produced by
-# vendor/container-amiga-gcc's own Containerfile (see README.md for the
-# two-step local build) is used only as a build stage here: its own cleanup
-# steps (rm -rf of the GCC build tree, apt purges) run in later layers than
-# the multi-GB build tree they're removing, so none of that space is
-# actually reclaimed in that image - FROM-ing it directly inherits all of
-# it. Copying out just the toolchain output (/opt/amiga-*, /bin/gencrc,
-# /usr/bin/lha) onto a fresh base avoids that. Only dependencies needed by
-# two or more
-# downstream repos live here — see docs/phase0-decisions.md, "Survey per-repo
-# CI dependencies" for the rule and the survey behind it.
-ARG BASE_IMAGE=amiga-dev-compiler-base:local
+# m68k cross-compiler. The toolchain is built in this file's own builder
+# stages (gcc6-*, below) and only /opt/amiga-* is copied out, so none of the
+# multi-GB build tree ends up in the image. Only dependencies needed by two or
+# more downstream repos live here - see docs/phase0-decisions.md, "Survey
+# per-repo CI dependencies" for the rule and the survey behind it.
 
 # GCC 6.5.0b, built straight from Bebbo's own amiga-gcc rather than through
 # vendor/container-amiga-gcc (which no longer builds or tests 6.5.0b).
@@ -69,46 +62,59 @@ RUN make all-sdk NDK=3.2 PREFIX="/opt/amiga-${GCC6_VERSION}"
 COPY sdks /root/sdks
 RUN /root/sdks/install-all.sh "/opt/amiga-${GCC6_VERSION}"
 
-FROM ${BASE_IMAGE} AS compiler-base
+# lha and gencrc: small host tools downstream `make dist` / ROM-checksum steps
+# call. Built here rather than taken from the toolchain prefix so they keep
+# the /usr/bin/lha and /bin/gencrc locations projects already use.
+FROM ubuntu:26.04 AS host-tools
+ARG LHA_COMMIT=a1df017f297c4092dfab1deaf76340d014b765c7
+ARG GENCRC_COMMIT=e6cb5f776841ebb56d514a1b79197a2b4a269115
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+      autoconf automake build-essential ca-certificates git libtool && \
+    rm -rf /var/lib/apt/lists/*
+RUN git init -q /src/lha && cd /src/lha && \
+    git fetch -q --depth 1 https://github.com/jca02266/lha.git "${LHA_COMMIT}" && \
+    git checkout -q FETCH_HEAD && \
+    autoreconf -vfi && ./configure --prefix=/usr && \
+    make -j "$(nproc)" && make install DESTDIR=/out
+# gencrc uses the non-standard `uint` typedef some libcs provide; glibc's
+# strict mode doesn't.
+RUN git init -q /src/gencrc && cd /src/gencrc && \
+    git fetch -q --depth 1 https://github.com/mbtaylor1982/gencrc.git "${GENCRC_COMMIT}" && \
+    git checkout -q FETCH_HEAD && \
+    perl -pi -e 's/\buint\b/unsigned int/g' gencrc.c && \
+    make && install -D -m 755 gencrc /out/usr/bin/gencrc
 
-FROM ubuntu:questing-20260610
+FROM ubuntu:26.04
 
 ARG TARGETARCH
-ARG COPPERLINE_VERSION=0.17.0
-ARG AMITOOLS_VERSION=0.8.1
+# renovate: datasource=github-releases depName=CopperlineHQ/Copperline extractVersion=^v(?<version>.+)$
+ARG COPPERLINE_VERSION=1.5.0
+# renovate: datasource=pypi depName=amitools
+ARG AMITOOLS_VERSION=0.10.2
 ARG BUILD_GCC_VERSION=6.5.0b
 
 ENV DEBIAN_FRONTEND=noninteractive
 ENV PATH=/opt/amiga/bin:/opt/copperline/bin:$PATH
 
-# The host-side package list compiler-base's own Containerfile installs and
-# never purges (only libgmp-dev/libmpfr-dev/libmpc-dev/rsync/texinfo are
-# purged there) - mirrored here rather than trimmed, since downstream repos
-# depend on parts of it beyond just the m68k toolchain (e.g. `make dist`
-# git-clones and autoreconf/gcc/make-builds a pinned lha from source; see
-# docs/plan.md). This also transitively pulls every shared library the
-# m68k-amigaos-gcc/gdb binaries under /opt/amiga-* link against (per `ldd`)
-# except libc6/libstdc++6/libgcc-s1 (already in ubuntu:25.10) and
-# libpython3.13 - compiler-base's own `apt-get install` (no
-# --no-install-recommends there) pulls it in as a Recommends of python3;
-# added explicitly here since this Dockerfile installs with
-# --no-install-recommends throughout.
+# Host-side packages: the shared libraries the m68k-amigaos-gcc/gdb binaries
+# link against (per `ldd`: gmp, mpc, mpfr, ncurses - libc/libstdc++ are in the
+# base), plus what downstream repos use beyond the cross compiler (e.g. `make
+# dist` autoreconf/gcc/make-builds a pinned lha from source; see docs/plan.md).
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
       apt-utils ca-certificates curl file git python3 python3-pip srecord \
       wget autoconf automake bison flex g++ gcc gettext libgmpxx4ldbl \
-      libmpfr6 libmpc3 libncurses-dev libpython3.13 make patch perl zip && \
+      libmpfr6 libmpc3 libncurses-dev make patch perl zip && \
     rm -rf /var/lib/apt/lists/*
 
-COPY --from=compiler-base /opt/amiga-${BUILD_GCC_VERSION} /opt/amiga-${BUILD_GCC_VERSION}
-COPY --from=compiler-base /bin/gencrc /bin/gencrc
-COPY --from=compiler-base /usr/bin/lha /usr/bin/lha
+COPY --from=gcc6 /opt/amiga-6.5.0b /opt/amiga-6.5.0b
+COPY --from=host-tools /out/usr/bin/lha /out/usr/bin/gencrc /usr/bin/
 RUN ln -s /opt/amiga-${BUILD_GCC_VERSION} /opt/amiga
 
-# amitools[vamos], pinned. The compiler-base layer already installs amitools
-# from git main (unpinned) as a build-time dependency of its own; this
-# reinstalls a fixed release so the image has one reproducible version
-# rather than "whatever HEAD was on build day". Needed by sana2loop (host
+# amitools[vamos], pinned to a fixed release so the image has one reproducible
+# version rather than "whatever HEAD was on build day". Needed by sana2loop (host
 # tests) and amiauth (asm-crypto-tests) - two consumers, so it belongs here
 # rather than as a repo-local pip install. Its machine68k/musashi dependency
 # has a C extension against Python.h - gcc is already installed above, but
@@ -148,7 +154,7 @@ RUN set -eu; \
       arm64) \
         # curl/git/ca-certificates are kept installed (not purged below),
         # matching amd64 - which never purges them either, since they're
-        # inherited unremoved from the compiler-base layer. Both consumer
+        # kept by the package list above. Both consumer
         # repos' `make dist` git-clones a pinned lha commit; parity here
         # means that works the same on a native arm64 Mac pull as it does
         # in amd64 CI, instead of only working on one architecture.

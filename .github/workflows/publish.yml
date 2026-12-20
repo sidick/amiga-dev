@@ -1,11 +1,11 @@
 name: Publish amiga-dev image
 
-# Builds the compiler-base layer (vendor/container-amiga-gcc, pinned by the
-# submodule commit) and the tool layer (this repo's Dockerfile) natively on
-# each architecture - no QEMU cross-emulation, since compiling a full GCC
-# cross-toolchain from source under emulation is both slow and a poor
-# reproducibility baseline. See docs/phase0-decisions.md for why arm64 here
-# uses free public-repo GitHub-hosted runners rather than anything paid.
+# Builds the image (Dockerfile: GCC from Bebbo's amiga-gcc in builder stages,
+# then the tool layer) natively on each architecture - no QEMU
+# cross-emulation, since compiling a full GCC cross-toolchain from source
+# under emulation is both slow and a poor reproducibility baseline. See
+# docs/phase0-decisions.md for why arm64 here uses free public-repo
+# GitHub-hosted runners rather than anything paid.
 on:
   push:
     tags: ["v*"]
@@ -18,8 +18,6 @@ on:
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}
-  BUILD_GCC_BRANCH: amiga6
-  BUILD_GCC_VERSION: 6.5.0b
 
 jobs:
   build:
@@ -38,8 +36,6 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@v7
-        with:
-          submodules: recursive
 
       - name: Resolve version
         id: version
@@ -51,10 +47,7 @@ jobs:
       # driver) is what makes cache-to/cache-from type=gha available - the
       # plain docker driver can't export to an external cache backend. Each
       # matrix leg gets its own builder instance implicitly (one per
-      # runner), so amd64 and arm64 never share a build context. Tradeoff:
-      # this driver's BuildKit runs isolated from the host dockerd, so it
-      # can't see images `--load`ed into the local image store - hence
-      # relaying compiler-base through GHCR below instead of a local tag.
+      # runner), so amd64 and arm64 never share a build context.
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
 
@@ -66,52 +59,28 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       # GCC-from-source is the single slowest step in this pipeline;
-      # mode=max caches every intermediate layer (not just the final image),
-      # so an unrelated tool-layer-only change doesn't pay to rebuild GCC.
-      # Scoped per-arch since amd64 and arm64 compiler-base layers are
-      # independently built and shouldn't share or clobber each other's
-      # cache entries. Pushed (not --load) to an internal tag, overwritten
-      # every run, purely as a relay so the tool-layer build below can pull
-      # it - not part of the published multi-arch surface.
-      #
-      # TODO: this leaves internal-compiler-base-{amd64,arm64} visible in
-      # the package's tag list. Acceptable for now; revisit hiding/pruning
-      # it later if it ever gets confusing (untagged-image cleanup policy,
-      # a separate GHCR package, etc).
-      - name: Build compiler-base layer
-        run: |
-          base_tag="${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:internal-compiler-base-${{ matrix.arch }}"
-          docker buildx build \
-            --push \
-            -f vendor/container-amiga-gcc/Containerfile \
-            -t "$base_tag" \
-            --build-arg BUILD_GCC_BRANCH="${BUILD_GCC_BRANCH}" \
-            --build-arg BUILD_GCC_VERSION="${BUILD_GCC_VERSION}" \
-            --cache-from "type=gha,scope=compiler-base-${{ matrix.arch }}" \
-            --cache-to "type=gha,mode=max,scope=compiler-base-${{ matrix.arch }}" \
-            vendor/container-amiga-gcc
-          echo "BASE_IMAGE=$base_tag" >> "$GITHUB_ENV"
-
+      # mode=max caches every intermediate layer (the gcc6-* builder stages,
+      # not just the final image), so an unrelated tool-layer-only change
+      # doesn't pay to rebuild GCC. Scoped per-arch since the amd64 and
+      # arm64 layers are independently built and shouldn't share or clobber
+      # each other's cache entries.
       - name: Build tool layer
         run: |
           docker buildx build \
             --load \
             -t amiga-dev:local \
-            --build-arg BASE_IMAGE="${BASE_IMAGE}" \
-            --build-arg BUILD_GCC_VERSION="${BUILD_GCC_VERSION}" \
             --cache-from "type=gha,scope=tool-layer-${{ matrix.arch }}" \
             --cache-to "type=gha,mode=max,scope=tool-layer-${{ matrix.arch }}" \
             .
 
-      # Compiles and runs the same fixture (the compiler-base submodule's own
-      # test/hello.c) through GCC and vamos in one shot, so a broken GCC
+      # Compiles and runs the same fixture (test/hello.c) through GCC and vamos in one shot, so a broken GCC
       # install and a broken amitools install each fail this the same way.
       # Also checks the other tools every downstream repo's CI depends on
       # are actually on PATH, not just present somewhere in the image.
       - name: Smoke test
         run: |
           mkdir -p smoke
-          cp vendor/container-amiga-gcc/test/hello.c smoke/hello.c
+          cp test/hello.c smoke/hello.c
           docker run --rm -v "$PWD/smoke:/work" -w /work amiga-dev:local sh -euc '
             command -v m68k-amigaos-gcc
             command -v gencrc

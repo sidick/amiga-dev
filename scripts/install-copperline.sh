@@ -33,7 +33,14 @@ case "$arch" in
     git clone --branch "v${version}" --depth 1 \
       https://github.com/CopperlineHQ/Copperline.git "$workdir"
     cd "$workdir"
-    cargo build --release --bin copperline
+    # Upstream's release profile is fat LTO with one codegen unit, which
+    # needs well over 8 GB for the final crate (rustc is SIGKILLed in a
+    # default-sized Docker Desktop VM). This arm64 build only serves local
+    # Mac pulls, so trade a little emulation speed for a build that fits:
+    # thin LTO, parallel codegen. The amd64 AppImage is upstream's own
+    # full-LTO build either way.
+    CARGO_PROFILE_RELEASE_LTO=thin CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 \
+      cargo build --release --bin copperline
     cp target/release/copperline /opt/copperline/bin/copperline
     cp -r assets/aros /opt/copperline/share/copperline/aros
     cd /

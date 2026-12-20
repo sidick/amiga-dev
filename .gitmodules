@@ -1,3 +1,0 @@
-[submodule "vendor/container-amiga-gcc"]
-	path = vendor/container-amiga-gcc
-	url = https://github.com/reinauer/container-amiga-gcc.git

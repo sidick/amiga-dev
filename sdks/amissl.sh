@@ -4,6 +4,7 @@
 # Held on the 5.x line deliberately: a program built against the 6.x SDK
 # needs AmiSSL 6 installed on the user's machine, so moving this is a
 # decision for the consuming project, not a routine pin bump.
+# renovate: datasource=github-releases depName=jens-maus/amissl allowedVersions=/^5\./
 AMISSL_VERSION=5.27
 AMISSL_SHA256=5003bef8c5930354d16b0ce7196d71b2811891c42fad38a9238c5ce4098ad42a
 

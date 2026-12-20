@@ -13,9 +13,11 @@ Run `scripts/print-pins.sh` for the exact, current pins — that's the source
 of truth; nothing here is hand-copied because hand-copied version lists go
 stale the moment a pin moves. In short:
 
-- The m68k-amigaos GCC cross-toolchain, from a pinned commit of
-  [`reinauer/container-amiga-gcc`](https://github.com/reinauer/container-amiga-gcc)
-  (`vendor/container-amiga-gcc`, a submodule) at `/opt/amiga`.
+- The m68k-amigaos GCC 6.5.0b cross-toolchain at `/opt/amiga`, built from
+  [Bebbo's amiga-gcc](https://franke.ms/git/bebbo/amiga-gcc) in the
+  Dockerfile's own builder stages (`gcc6-*`), with the NDK 3.2 and the
+  standard SDKs (`make all-sdk`), plus the extra SDKs in `sdks/`.
+- `lha` and `gencrc`, built from pinned commits.
 - `amitools[vamos]`, pinned to a specific PyPI release (needed by 2+
   downstream repos' host-side tests).
 - `mesa-vulkan-drivers` (lavapipe), for Copperline's headless Vulkan init
@@ -24,21 +26,16 @@ stale the moment a pin moves. In short:
 
 ## Pin-bump procedure
 
-Every pin lives in exactly one of two places:
+Every pin is an `ARG` near the top of the `Dockerfile` (or, for extra SDKs,
+the top of its `sdks/<name>.sh`), and `scripts/print-pins.sh` lists them.
+Renovate raises PRs for the annotated ones (Copperline, amitools, base
+image, AmiSSL); the rest are bumped by hand:
 
-- **Compiler toolchain** (GCC branch/version, vasm/vlink/binutils/etc.): the
-  `vendor/container-amiga-gcc` submodule commit, plus
-  `BUILD_GCC_BRANCH`/`BUILD_GCC_VERSION` in `.github/workflows/publish.yml`
-  and the local build command below. Bump by pointing the submodule at a new
-  commit (`cd vendor/container-amiga-gcc && git fetch && git checkout
-  <sha>`), not by editing files inside it. If the bump changes
-  `BUILD_GCC_VERSION`, update `Dockerfile`'s matching `ARG
-  BUILD_GCC_VERSION` default too - the tool layer `COPY`s
-  `/opt/amiga-${BUILD_GCC_VERSION}` out of the compiler-base build stage by
-  that exact path, so a mismatch here fails the build with a "not found"
-  error on the `COPY --from=compiler-base` step.
-- **Everything else** (Copperline, amitools): an `ARG ..._VERSION` default
-  near the top of `Dockerfile`.
+- **GCC build system:** `BEBBO_AMIGA_GCC_COMMIT` (amiga-gcc itself) and
+  `BEBBO_MODULES_DATE` (every module it clones is checked out as of that
+  date, since amiga-gcc has no release tags). Move both together.
+- **`lha` / `gencrc`:** `LHA_COMMIT` / `GENCRC_COMMIT`.
+- **Extra SDKs:** version *and* `*_SHA256` in the SDK's script.
 
 After bumping any pin: build locally first (below), then push a `vX.Y.Z`
 tag to trigger `publish.yml`, which builds both architectures natively,
@@ -46,27 +43,28 @@ runs the smoke tests, checks the cross-arch reproducibility gate, and (only
 if all of that passes) publishes the multi-arch manifest and moves the
 floating `vX`/`vX.Y`/`latest` tags.
 
+### Adding an SDK
+
+Drop `sdks/<name>.sh` in place (see `sdks/amissl.sh`): pin a version and a
+SHA-256, `. lib.sh`, then `fetch_lha` / `install_tree`. `install-all.sh`
+picks it up. The NDK and the standard SDKs come from the compiler's own
+`make all-sdk` and don't belong there.
+
 ## Building locally on the Mac
 
 Docker Desktop on Apple Silicon runs the `linux/arm64` daemon natively, so a
-local build exercises the same arm64 path CI does - debug Containerfile
+local build exercises the same arm64 path CI does - debug Dockerfile
 breakage here, not through CI logs:
 
 ```sh
-git submodule update --init --recursive
-
-docker build \
-  -f vendor/container-amiga-gcc/Containerfile \
-  -t amiga-dev-compiler-base:local \
-  --build-arg BUILD_GCC_BRANCH=amiga6 \
-  --build-arg BUILD_GCC_VERSION=6.5.0b \
-  vendor/container-amiga-gcc
-
-docker build -t amiga-dev:local \
-  --build-arg BASE_IMAGE=amiga-dev-compiler-base:local \
-  --build-arg BUILD_GCC_VERSION=6.5.0b \
-  .
+docker build -t amiga-dev:local .
 ```
+
+The `gcc6-src` stage can be built on its own (`--target gcc6-src`) to get a
+shell in the fetched source tree when the toolchain build fails; the
+toolchain's own logs are in `log/` there. Note the toolchain Makefile races
+under `make -j` (binutils/gdb installs against libnix, and `all-sdk`
+against itself), which is why the Dockerfile orders those steps.
 
 Pulling the published image is architecture-transparent - Docker resolves
 the right manifest automatically:
