@@ -13,6 +13,62 @@
 # downstream repos live here — see docs/phase0-decisions.md, "Survey per-repo
 # CI dependencies" for the rule and the survey behind it.
 ARG BASE_IMAGE=amiga-dev-compiler-base:local
+
+# GCC 6.5.0b, built straight from Bebbo's own amiga-gcc rather than through
+# vendor/container-amiga-gcc (which no longer builds or tests 6.5.0b).
+# amiga-gcc itself only has a master branch - "amiga6" is the branch of its
+# gcc module, which its default-repos already selects. There are no release
+# tags to pin to, so the pin is two-part: BEBBO_AMIGA_GCC_COMMIT fixes the
+# build system, and BEBBO_MODULES_DATE fixes every module it clones
+# (scripts/checkout date - the last commit on each module's branch before
+# that date).
+FROM ubuntu:26.04 AS gcc6-src
+
+ARG BEBBO_AMIGA_GCC_COMMIT=80301e3c11a2ba9a7db7ad1c08a7d899af86417f
+ARG BEBBO_MODULES_DATE=2026-12-20
+ARG GCC6_VERSION=6.5.0b
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+      autoconf automake bison bzip2 ca-certificates curl file flex g++ gcc \
+      gettext git libgmp-dev libmpc-dev libmpfr-dev libncurses-dev \
+      libreadline-dev make patch perl python3 rsync texinfo wget xz-utils && \
+    rm -rf /var/lib/apt/lists/*
+
+# Source and build are separate stages so a failed `make all` can be debugged
+# against the already-fetched tree (`--target gcc6-src`, then run make by
+# hand and read log/*.log) without re-cloning every module.
+WORKDIR /root/amiga-gcc
+RUN git init -q . && \
+    git fetch -q --depth 1 https://franke.ms/git/bebbo/amiga-gcc "${BEBBO_AMIGA_GCC_COMMIT}" && \
+    git checkout -q FETCH_HEAD && \
+    make -j "$(nproc)" update NDK=3.2 && \
+    scripts/checkout date "${BEBBO_MODULES_DATE}"
+
+# The build tree is left in place in these builder stages (only /opt/amiga-*
+# is copied out), so splitting costs nothing in the final image and means an
+# SDK change doesn't rebuild GCC.
+FROM gcc6-src AS gcc6-toolchain
+ARG GCC6_VERSION=6.5.0b
+# binutils and gdb first. Both targets install gas/ld into the prefix, and
+# under `make -j` the later install can land while libnix is already
+# compiling: gcc then finds no `as` at its prefix path ("error trying to exec
+# .../m68k-amigaos/bin/as") or falls back to the host assembler ("unrecognized
+# option '-m68020'"). The Makefile doesn't order the install against libnix.
+RUN make -j "$(nproc)" binutils gdb NDK=3.2 PREFIX="/opt/amiga-${GCC6_VERSION}"
+RUN make -j "$(nproc)" all NDK=3.2 PREFIX="/opt/amiga-${GCC6_VERSION}"
+
+FROM gcc6-toolchain AS gcc6
+ARG GCC6_VERSION=6.5.0b
+# Serial on purpose: under -j the SDK installs race each other (exit 2, no
+# message); serially all 26 pass in a couple of minutes.
+RUN make all-sdk NDK=3.2 PREFIX="/opt/amiga-${GCC6_VERSION}"
+
+COPY sdks /root/sdks
+RUN /root/sdks/install-all.sh "/opt/amiga-${GCC6_VERSION}"
+
 FROM ${BASE_IMAGE} AS compiler-base
 
 FROM ubuntu:questing-20260610
