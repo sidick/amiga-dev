@@ -62,6 +62,40 @@ RUN make all-sdk NDK=3.2 PREFIX="/opt/amiga-${GCC6_VERSION}"
 COPY sdks /root/sdks
 RUN /root/sdks/install-all.sh "/opt/amiga-${GCC6_VERSION}"
 
+# GCC 16.2, from a release of AmigaPorts/m68k-amigaos-gcc. The release tag
+# pins the build system; `make v ref=` then pins every module it clones to
+# the matching m68k-amigaos-gcc-<tag> tag, so no date pin is needed. Unlike
+# the 6.5.0b prefix this one needs nothing from sdks/: the release's own sdk/
+# directory covers AmiSSL, codesets, filesysbox and the CD32/CDTV kits.
+FROM ubuntu:26.04 AS gcc16-src
+
+ARG GCC16_RELEASE_TAG=v16.2-rc28
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+      autoconf automake bison bzip2 ca-certificates curl file flex g++ gcc \
+      gettext git gperf libgmp-dev libmpc-dev libmpfr-dev libncurses-dev \
+      libreadline-dev make patch perl python3 rsync texinfo wget xz-utils && \
+    rm -rf /var/lib/apt/lists/*
+
+WORKDIR /root/amiga-gcc
+RUN git clone -q --depth 1 --branch "${GCC16_RELEASE_TAG}" \
+      https://github.com/AmigaPorts/m68k-amigaos-gcc . && \
+    make v ref="m68k-amigaos-gcc-${GCC16_RELEASE_TAG}" && \
+    make -j "$(nproc)" update
+
+FROM gcc16-src AS gcc16-toolchain
+ARG GCC16_VERSION=16.2
+# Same ordering as gcc6-toolchain, for the same reason.
+RUN make -j "$(nproc)" binutils gdb PREFIX="/opt/amiga-${GCC16_VERSION}"
+RUN make -j "$(nproc)" all PREFIX="/opt/amiga-${GCC16_VERSION}"
+
+FROM gcc16-toolchain AS gcc16
+ARG GCC16_VERSION=16.2
+RUN make all-sdk PREFIX="/opt/amiga-${GCC16_VERSION}"
+
 # lha and gencrc: small host tools downstream `make dist` / ROM-checksum steps
 # call. Built here rather than taken from the toolchain prefix so they keep
 # the /usr/bin/lha and /bin/gencrc locations projects already use.
@@ -110,6 +144,7 @@ RUN apt-get update && \
     rm -rf /var/lib/apt/lists/*
 
 COPY --from=gcc6 /opt/amiga-6.5.0b /opt/amiga-6.5.0b
+COPY --from=gcc16 /opt/amiga-16.2 /opt/amiga-16.2
 COPY --from=host-tools /out/usr/bin/lha /out/usr/bin/gencrc /usr/bin/
 RUN ln -s /opt/amiga-${BUILD_GCC_VERSION} /opt/amiga
 
