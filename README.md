@@ -24,9 +24,11 @@ stale the moment a pin moves. In short:
 - `lha` and `gencrc`, built from pinned commits.
 - [`volamos`](https://github.com/sidick/volamos), the API-level AmigaOS
   runtime for running m68k CLI binaries on the host (copied from its own
-  image; it replaces amitools' `vamos`, which is not installed).
-- `amitools` (`xdftool`, `romtool`, `rdbtool`, ...), pinned to a specific
-  PyPI release (needed by 2+ downstream repos' host-side tests).
+  image), the default runner. amitools' `vamos` is installed alongside it
+  for comparing the two.
+- `amitools[vamos]` (`vamos`, `xdftool`, `romtool`, `rdbtool`, ...), pinned
+  to a specific PyPI release (needed by 2+ downstream repos' host-side
+  tests).
 - `mesa-vulkan-drivers` (lavapipe), for Copperline's headless Vulkan init
   (needed by 2+ downstream repos' on-target smoke tests).
 - Copperline, on `PATH` at `/opt/copperline/bin/copperline`.

@@ -88,6 +88,7 @@ jobs:
           docker run --rm -v "$PWD/smoke:/work" -w /work amiga-dev:local sh -euc '
             command -v gencrc
             command -v volamos
+            command -v vamos
             command -v xdftool
             command -v copperline
             file /opt/copperline/bin/copperline
@@ -100,6 +101,7 @@ jobs:
               PATH=/opt/amiga-$ver/bin:$PATH m68k-amigaos-gcc -O2 $flags -o hello-$ver hello.c
               file hello-$ver | grep -q "AmigaOS object/library data\|Amiga.*executable"
               volamos ./hello-$ver | grep -q "Hello world!"
+              vamos ./hello-$ver | grep -q "Hello world!"
             done
           '
           for ver in 6.5.0b 16.2; do
