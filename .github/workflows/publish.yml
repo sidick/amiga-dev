@@ -162,20 +162,27 @@ jobs:
       attestations: write
       id-token: write
     steps:
+      # A pre-release (any version with a "-", e.g. 2.0.0-rc1) gets only its
+      # own exact tag: it must not move the floating 2.0 / 2 / latest tags
+      # downstream repos consume. That makes a workflow_dispatch dry run of
+      # the whole pipeline safe.
       - name: Resolve version and tag fanout
         id: version
         run: |
           tag="${{ github.event.inputs.tag || github.ref_name }}"
           version="${tag#v}"
-          major="${version%%.*}"
-          minor="${version%.*}"
           {
             echo "version=$version"
             echo "tags<<EOF"
             echo "$version"
-            echo "$minor"
-            echo "$major"
-            echo "latest"
+            case "$version" in
+              *-*) ;;
+              *)
+                echo "${version%.*}"
+                echo "${version%%.*}"
+                echo "latest"
+                ;;
+            esac
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
 
