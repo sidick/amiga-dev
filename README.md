@@ -40,9 +40,14 @@ the top of its `sdks/<name>.sh`), and `scripts/print-pins.sh` lists them.
 Renovate raises PRs for the annotated ones (Copperline, amitools, base
 image, AmiSSL); the rest are bumped by hand:
 
-- **GCC build system:** `BEBBO_AMIGA_GCC_COMMIT` (amiga-gcc itself) and
-  `BEBBO_MODULES_DATE` (every module it clones is checked out as of that
-  date, since amiga-gcc has no release tags). Move both together.
+- **GCC 6.5.0b build system:** `BEBBO_AMIGA_GCC_COMMIT` (amiga-gcc itself)
+  and `pins/gcc6-modules.txt` (the commit of every module it clones, since
+  amiga-gcc has no release tags). To move: set the new commit, empty the
+  module lines of the pins file, build once (module heads are used), and
+  copy the module lines from the built image's manifest back in:
+  `docker run --rm amiga-dev:local cat /opt/amiga-6.5.0b/MANIFEST.txt`.
+- **GCC 16.2:** `GCC16_RELEASE_TAG` (and `GCC16_VERSION` for the prefix
+  name); the release tag fixes every module.
 - **`lha` / `gencrc`:** `LHA_COMMIT` / `GENCRC_COMMIT`.
 - **Extra SDKs:** version *and* `*_SHA256` in the SDK's script.
 
@@ -58,6 +63,16 @@ Drop `sdks/<name>.sh` in place (see `sdks/amissl.sh`): pin a version and a
 SHA-256, `. lib.sh`, then `fetch_lha` / `install_tree`. `install-all.sh`
 picks it up. The NDK and the standard SDKs come from the compiler's own
 `make all-sdk` and don't belong there.
+
+## Provenance and source
+
+Each compiler prefix carries a `MANIFEST.txt`
+(`/opt/amiga-6.5.0b/MANIFEST.txt`, `/opt/amiga-16.2/MANIFEST.txt`): the
+commit of amiga-gcc and of every module it was built from, and the SHA-256
+of every SDK archive it downloaded. The matching source, one `.tar.xz` per
+repository named `gcc-<version>-<module>.tar.xz`, is attached to each GitHub
+release with a `SHA256SUMS` file. To produce the archives locally:
+`docker buildx build --target sources -o type=local,dest=out .`
 
 ## Building locally on the Mac
 

@@ -12,13 +12,13 @@
 # amiga-gcc itself only has a master branch - "amiga6" is the branch of its
 # gcc module, which its default-repos already selects. There are no release
 # tags to pin to, so the pin is two-part: BEBBO_AMIGA_GCC_COMMIT fixes the
-# build system, and BEBBO_MODULES_DATE fixes every module it clones
-# (scripts/checkout date - the last commit on each module's branch before
-# that date).
+# build system, and pins/gcc6-modules.txt fixes every module it clones by
+# commit. Every build writes MANIFEST.txt into its prefix (the commit of each
+# module and the checksum of each downloaded SDK archive), and the `sources`
+# stage below archives that same source for publishing.
 FROM ubuntu:26.04 AS gcc6-src
 
 ARG BEBBO_AMIGA_GCC_COMMIT=80301e3c11a2ba9a7db7ad1c08a7d899af86417f
-ARG BEBBO_MODULES_DATE=2026-12-20
 ARG GCC6_VERSION=6.5.0b
 
 ENV DEBIAN_FRONTEND=noninteractive
@@ -32,7 +32,9 @@ RUN apt-get update && \
 
 # SDK archives are fetched from the FAU Aminet mirror: aminet.net itself
 # answers 502 for hours at a time, and a failed download costs the whole
-# compiler build. The rewrite is of the .sdk descriptors' Url lines only.
+# compiler build. The rewrite is of the download URLs only (the .sdk
+# descriptors' Url lines, and 16.2's archive table, whose entries are also
+# checked against a SHA-256).
 #
 # Source and build are separate stages so a failed `make all` can be debugged
 # against the already-fetched tree (`--target gcc6-src`, then run make by
@@ -42,8 +44,20 @@ RUN git init -q . && \
     git fetch -q --depth 1 https://franke.ms/git/bebbo/amiga-gcc "${BEBBO_AMIGA_GCC_COMMIT}" && \
     git checkout -q FETCH_HEAD && \
     make -j "$(nproc)" update NDK=3.2 && \
-    scripts/checkout date "${BEBBO_MODULES_DATE}" && \
-    sed -i 's#^Url: http://aminet.net/#Url: https://ftp.fau.de/aminet/#' sdk/*.sdk
+    sed -i 's#^Url: https\?://\(www\.\)\?aminet.net/#Url: https://ftp.fau.de/aminet/#' sdk/*.sdk
+
+# Check every module out at its pinned commit. A module missing from the
+# tree, or a commit that can't be fetched, fails the build rather than
+# silently building a different revision.
+COPY pins/gcc6-modules.txt /pins.txt
+RUN grep -v '^#' /pins.txt | while read -r name url commit; do \
+      [ -z "$name" ] && continue; \
+      [ -d "projects/$name/.git" ] || { echo "pin for unknown module $name" >&2; exit 1; }; \
+      git -C "projects/$name" fetch -q origin "$commit" 2>/dev/null || git -C "projects/$name" fetch -q --unshallow origin; \
+      git -C "projects/$name" checkout -q "$commit"; \
+    done
+
+COPY scripts/write-manifest.sh scripts/archive-sources.sh /usr/local/bin/
 
 # Toolchain, SDKs and cleanup are one RUN on purpose: the out-of-tree build
 # directory (build-*, several GB per compiler) is deleted in the same layer
@@ -66,6 +80,7 @@ RUN make -j "$(nproc)" binutils gdb NDK=3.2 PREFIX="/opt/amiga-${GCC6_VERSION}" 
     { make all-sdk NDK=3.2 PREFIX="/opt/amiga-${GCC6_VERSION}" || \
       make all-sdk NDK=3.2 PREFIX="/opt/amiga-${GCC6_VERSION}" || \
       make all-sdk NDK=3.2 PREFIX="/opt/amiga-${GCC6_VERSION}"; } && \
+    write-manifest.sh https://franke.ms/git/bebbo/amiga-gcc "/opt/amiga-${GCC6_VERSION}/MANIFEST.txt" && \
     rm -rf build build-* download
 
 COPY sdks /root/sdks
@@ -93,8 +108,11 @@ WORKDIR /root/amiga-gcc
 RUN git clone -q --depth 1 --branch "${GCC16_RELEASE_TAG}" \
       https://github.com/AmigaPorts/m68k-amigaos-gcc . && \
     make v ref="m68k-amigaos-gcc-${GCC16_RELEASE_TAG}" && \
+    sed -i 's#https\?://\(www\.\)\?aminet.net/#https://ftp.fau.de/aminet/#' default-archives && \
     make -j "$(nproc)" update && \
-    sed -i 's#^Url: http://aminet.net/#Url: https://ftp.fau.de/aminet/#' sdk/*.sdk
+    sed -i 's#^Url: https\?://\(www\.\)\?aminet.net/#Url: https://ftp.fau.de/aminet/#' sdk/*.sdk
+
+COPY scripts/write-manifest.sh scripts/archive-sources.sh /usr/local/bin/
 
 # Same single-RUN shape as gcc6, for the same reasons.
 FROM gcc16-src AS gcc16
@@ -104,7 +122,24 @@ RUN make -j "$(nproc)" binutils gdb PREFIX="/opt/amiga-${GCC16_VERSION}" && \
     { make all-sdk PREFIX="/opt/amiga-${GCC16_VERSION}" || \
       make all-sdk PREFIX="/opt/amiga-${GCC16_VERSION}" || \
       make all-sdk PREFIX="/opt/amiga-${GCC16_VERSION}"; } && \
+    write-manifest.sh https://github.com/AmigaPorts/m68k-amigaos-gcc "/opt/amiga-${GCC16_VERSION}/MANIFEST.txt" && \
     rm -rf build build-* download
+
+# The corresponding source of both toolchains: one .tar.xz per repository at
+# the commit named in each prefix's MANIFEST.txt. Not part of the image; the
+# publish workflow builds this target and attaches the archives to the
+# release (`docker buildx build --target sources -o type=local,dest=out .`).
+FROM gcc6-src AS gcc6-sources
+ARG GCC6_VERSION=6.5.0b
+RUN archive-sources.sh /out "gcc-${GCC6_VERSION}"
+
+FROM gcc16-src AS gcc16-sources
+ARG GCC16_VERSION=16.2
+RUN archive-sources.sh /out "gcc-${GCC16_VERSION}"
+
+FROM scratch AS sources
+COPY --from=gcc6-sources /out/ /
+COPY --from=gcc16-sources /out/ /
 
 # lha and gencrc: small host tools downstream `make dist` / ROM-checksum steps
 # call. Built here rather than taken from the toolchain prefix so they keep
