@@ -30,6 +30,10 @@ RUN apt-get update && \
       libreadline-dev make patch perl python3 rsync texinfo wget xz-utils && \
     rm -rf /var/lib/apt/lists/*
 
+# SDK archives are fetched from the FAU Aminet mirror: aminet.net itself
+# answers 502 for hours at a time, and a failed download costs the whole
+# compiler build. The rewrite is of the .sdk descriptors' Url lines only.
+#
 # Source and build are separate stages so a failed `make all` can be debugged
 # against the already-fetched tree (`--target gcc6-src`, then run make by
 # hand and read log/*.log) without re-cloning every module.
@@ -38,7 +42,8 @@ RUN git init -q . && \
     git fetch -q --depth 1 https://franke.ms/git/bebbo/amiga-gcc "${BEBBO_AMIGA_GCC_COMMIT}" && \
     git checkout -q FETCH_HEAD && \
     make -j "$(nproc)" update NDK=3.2 && \
-    scripts/checkout date "${BEBBO_MODULES_DATE}"
+    scripts/checkout date "${BEBBO_MODULES_DATE}" && \
+    sed -i 's#^Url: http://aminet.net/#Url: https://ftp.fau.de/aminet/#' sdk/*.sdk
 
 # Toolchain, SDKs and cleanup are one RUN on purpose: the out-of-tree build
 # directory (build-*, several GB per compiler) is deleted in the same layer
@@ -53,11 +58,15 @@ ARG GCC6_VERSION=6.5.0b
 # .../m68k-amigaos/bin/as") or falls back to the host assembler ("unrecognized
 # option '-m68020'"). The Makefile doesn't order the install against libnix.
 # all-sdk is serial: under -j the SDK installs race each other (exit 2, no
-# message); serially all 26 pass in a couple of minutes.
+# message); serially all 26 pass in a couple of minutes. It is retried because
+# the SDKs download from aminet and friends, which answer 502 now and then;
+# finished SDKs are skipped on the rerun.
 RUN make -j "$(nproc)" binutils gdb NDK=3.2 PREFIX="/opt/amiga-${GCC6_VERSION}" && \
     make -j "$(nproc)" all NDK=3.2 PREFIX="/opt/amiga-${GCC6_VERSION}" && \
-    make all-sdk NDK=3.2 PREFIX="/opt/amiga-${GCC6_VERSION}" && \
-    rm -rf build-*
+    { make all-sdk NDK=3.2 PREFIX="/opt/amiga-${GCC6_VERSION}" || \
+      make all-sdk NDK=3.2 PREFIX="/opt/amiga-${GCC6_VERSION}" || \
+      make all-sdk NDK=3.2 PREFIX="/opt/amiga-${GCC6_VERSION}"; } && \
+    rm -rf build build-* download
 
 COPY sdks /root/sdks
 RUN /root/sdks/install-all.sh "/opt/amiga-${GCC6_VERSION}"
@@ -84,15 +93,18 @@ WORKDIR /root/amiga-gcc
 RUN git clone -q --depth 1 --branch "${GCC16_RELEASE_TAG}" \
       https://github.com/AmigaPorts/m68k-amigaos-gcc . && \
     make v ref="m68k-amigaos-gcc-${GCC16_RELEASE_TAG}" && \
-    make -j "$(nproc)" update
+    make -j "$(nproc)" update && \
+    sed -i 's#^Url: http://aminet.net/#Url: https://ftp.fau.de/aminet/#' sdk/*.sdk
 
 # Same single-RUN shape as gcc6, for the same reasons.
 FROM gcc16-src AS gcc16
 ARG GCC16_VERSION=16.2
 RUN make -j "$(nproc)" binutils gdb PREFIX="/opt/amiga-${GCC16_VERSION}" && \
     make -j "$(nproc)" all PREFIX="/opt/amiga-${GCC16_VERSION}" && \
-    make all-sdk PREFIX="/opt/amiga-${GCC16_VERSION}" && \
-    rm -rf build-*
+    { make all-sdk PREFIX="/opt/amiga-${GCC16_VERSION}" || \
+      make all-sdk PREFIX="/opt/amiga-${GCC16_VERSION}" || \
+      make all-sdk PREFIX="/opt/amiga-${GCC16_VERSION}"; } && \
+    rm -rf build build-* download
 
 # lha and gencrc: small host tools downstream `make dist` / ROM-checksum steps
 # call. Built here rather than taken from the toolchain prefix so they keep
