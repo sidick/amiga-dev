@@ -13,13 +13,20 @@ Run `scripts/print-pins.sh` for the exact, current pins — that's the source
 of truth; nothing here is hand-copied because hand-copied version lists go
 stale the moment a pin moves. In short:
 
-- The m68k-amigaos GCC 6.5.0b cross-toolchain at `/opt/amiga`, built from
-  [Bebbo's amiga-gcc](https://franke.ms/git/bebbo/amiga-gcc) in the
-  Dockerfile's own builder stages (`gcc6-*`), with the NDK 3.2 and the
-  standard SDKs (`make all-sdk`), plus the extra SDKs in `sdks/`.
+- Two m68k-amigaos cross-compilers, each built in the Dockerfile's own
+  builder stages with the NDK 3.2 and the standard SDKs (`make all-sdk`):
+  GCC 6.5.0b from
+  [Bebbo's amiga-gcc](https://franke.ms/git/bebbo/amiga-gcc) at
+  `/opt/amiga-6.5.0b` (the default: `/opt/amiga` points at it, plus the extra
+  SDKs in `sdks/`), and GCC 16.2 from AmigaPorts'
+  [`v16.2-rc28`](https://github.com/AmigaPorts/m68k-amigaos-gcc/releases/tag/v16.2-rc28)
+  at `/opt/amiga-16.2`. Use 16.2 with `PATH=/opt/amiga-16.2/bin:$PATH`.
 - `lha` and `gencrc`, built from pinned commits.
-- `amitools[vamos]`, pinned to a specific PyPI release (needed by 2+
-  downstream repos' host-side tests).
+- [`volamos`](https://github.com/sidick/volamos), the API-level AmigaOS
+  runtime for running m68k CLI binaries on the host (copied from its own
+  image; it replaces amitools' `vamos`, which is not installed).
+- `amitools` (`xdftool`, `romtool`, `rdbtool`, ...), pinned to a specific
+  PyPI release (needed by 2+ downstream repos' host-side tests).
 - `mesa-vulkan-drivers` (lavapipe), for Copperline's headless Vulkan init
   (needed by 2+ downstream repos' on-target smoke tests).
 - Copperline, on `PATH` at `/opt/copperline/bin/copperline`.

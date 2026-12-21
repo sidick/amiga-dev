@@ -130,6 +130,12 @@ RUN git init -q /src/gencrc && cd /src/gencrc && \
     perl -pi -e 's/\buint\b/unsigned int/g' gencrc.c && \
     make && install -D -m 755 gencrc /out/usr/bin/gencrc
 
+# volamos, the API-level AmigaOS runtime that replaces amitools' vamos here.
+# Taken from its own multi-arch image (a single static musl binary, so it runs
+# on this ubuntu base unchanged) rather than rebuilt; Renovate bumps the tag
+# and digest like any other FROM.
+FROM ghcr.io/sidick/volamos:v0.27.0@sha256:699828b9fffc177cf5da465b359785dfde061b661a41845283a1414ecaf95711 AS volamos
+
 FROM ubuntu:26.04
 
 ARG TARGETARCH
@@ -158,19 +164,18 @@ COPY --from=gcc16 /opt/amiga-16.2 /opt/amiga-16.2
 COPY --from=host-tools /out/usr/bin/lha /out/usr/bin/gencrc /usr/bin/
 RUN ln -s /opt/amiga-${BUILD_GCC_VERSION} /opt/amiga
 
-# amitools[vamos], pinned to a fixed release so the image has one reproducible
-# version rather than "whatever HEAD was on build day". Needed by sana2loop (host
-# tests) and amiauth (asm-crypto-tests) - two consumers, so it belongs here
-# rather than as a repo-local pip install. Its machine68k/musashi dependency
-# has a C extension against Python.h - gcc is already installed above, but
-# the Python headers aren't, so python3-dev is added just for this step and
-# purged straight after since nothing at runtime needs it.
-RUN apt-get update && \
-    apt-get install -y --no-install-recommends python3-dev && \
-    pip3 install --break-system-packages --force-reinstall "amitools[vamos]==${AMITOOLS_VERSION}" && \
-    apt-get purge -y python3-dev && \
-    apt-get autoremove -y && \
-    rm -rf /var/lib/apt/lists/*
+COPY --from=volamos /usr/local/bin/volamos /usr/local/bin/volamos
+
+# amitools (xdftool, romtool, rdbtool, ...), pinned to a fixed release so the
+# image has one reproducible version rather than "whatever HEAD was on build
+# day". Needed by sana2loop (host tests) and amiauth (asm-crypto-tests) - two
+# consumers, so it belongs here rather than as a repo-local pip install. The
+# [vamos] extra (machine68k, a C extension that needed python3-dev) is left
+# out on purpose: running Amiga binaries is volamos's job in this image. The
+# package still installs a `vamos` entry point, which would only fail on the
+# missing dependency, so it is removed rather than left on PATH.
+RUN pip3 install --break-system-packages --force-reinstall "amitools==${AMITOOLS_VERSION}" && \
+    rm -f /usr/local/bin/vamos
 
 # Software Vulkan (lavapipe), for Copperline's headless wgpu init. Needed by
 # sana2loop (copperline-smoke) and amiauth (gui-smoke) - two consumers.

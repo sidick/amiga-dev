@@ -74,10 +74,10 @@ jobs:
             .
 
       # Compiles and runs the same fixture (test/hello.c) through each
-      # compiler and vamos in one shot, so a broken GCC install and a broken
+      # compiler and volamos in one shot, so a broken GCC install and a broken
       # amitools install each fail this the same way. 6.5.0b is the default
       # on PATH (/opt/amiga); 16.2 is selected by putting its bin first.
-      # 6.5.0b needs -noixemul to get a binary vamos can run; 16.2's default
+      # 6.5.0b needs -noixemul to get a binary volamos can run; 16.2's default
       # crt (newlib) needs no flag. Also checks the other tools every
       # downstream repo's CI depends on are actually on PATH, not just
       # present somewhere in the image.
@@ -87,7 +87,7 @@ jobs:
           cp test/hello.c smoke/hello.c
           docker run --rm -v "$PWD/smoke:/work" -w /work amiga-dev:local sh -euc '
             command -v gencrc
-            command -v vamos
+            command -v volamos
             command -v xdftool
             command -v copperline
             file /opt/copperline/bin/copperline
@@ -99,7 +99,7 @@ jobs:
               PATH=/opt/amiga-$ver/bin:$PATH m68k-amigaos-gcc --version | head -1
               PATH=/opt/amiga-$ver/bin:$PATH m68k-amigaos-gcc -O2 $flags -o hello-$ver hello.c
               file hello-$ver | grep -q "AmigaOS object/library data\|Amiga.*executable"
-              vamos ./hello-$ver | grep -q "Hello world!"
+              volamos ./hello-$ver | grep -q "Hello world!"
             done
           '
           for ver in 6.5.0b 16.2; do
