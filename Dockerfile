@@ -40,24 +40,24 @@ RUN git init -q . && \
     make -j "$(nproc)" update NDK=3.2 && \
     scripts/checkout date "${BEBBO_MODULES_DATE}"
 
-# The build tree is left in place in these builder stages (only /opt/amiga-*
-# is copied out), so splitting costs nothing in the final image and means an
-# SDK change doesn't rebuild GCC.
-FROM gcc6-src AS gcc6-toolchain
+# Toolchain, SDKs and cleanup are one RUN on purpose: the out-of-tree build
+# directory (build-*, several GB per compiler) is deleted in the same layer
+# that created it, so it is never stored in the builder image or the build
+# cache. Only the installed prefix remains; an SDK-script change (sdks/, a
+# later layer) still doesn't rebuild GCC.
+FROM gcc6-src AS gcc6
 ARG GCC6_VERSION=6.5.0b
 # binutils and gdb first. Both targets install gas/ld into the prefix, and
 # under `make -j` the later install can land while libnix is already
 # compiling: gcc then finds no `as` at its prefix path ("error trying to exec
 # .../m68k-amigaos/bin/as") or falls back to the host assembler ("unrecognized
 # option '-m68020'"). The Makefile doesn't order the install against libnix.
-RUN make -j "$(nproc)" binutils gdb NDK=3.2 PREFIX="/opt/amiga-${GCC6_VERSION}"
-RUN make -j "$(nproc)" all NDK=3.2 PREFIX="/opt/amiga-${GCC6_VERSION}"
-
-FROM gcc6-toolchain AS gcc6
-ARG GCC6_VERSION=6.5.0b
-# Serial on purpose: under -j the SDK installs race each other (exit 2, no
+# all-sdk is serial: under -j the SDK installs race each other (exit 2, no
 # message); serially all 26 pass in a couple of minutes.
-RUN make all-sdk NDK=3.2 PREFIX="/opt/amiga-${GCC6_VERSION}"
+RUN make -j "$(nproc)" binutils gdb NDK=3.2 PREFIX="/opt/amiga-${GCC6_VERSION}" && \
+    make -j "$(nproc)" all NDK=3.2 PREFIX="/opt/amiga-${GCC6_VERSION}" && \
+    make all-sdk NDK=3.2 PREFIX="/opt/amiga-${GCC6_VERSION}" && \
+    rm -rf build-*
 
 COPY sdks /root/sdks
 RUN /root/sdks/install-all.sh "/opt/amiga-${GCC6_VERSION}"
@@ -86,15 +86,13 @@ RUN git clone -q --depth 1 --branch "${GCC16_RELEASE_TAG}" \
     make v ref="m68k-amigaos-gcc-${GCC16_RELEASE_TAG}" && \
     make -j "$(nproc)" update
 
-FROM gcc16-src AS gcc16-toolchain
+# Same single-RUN shape as gcc6, for the same reasons.
+FROM gcc16-src AS gcc16
 ARG GCC16_VERSION=16.2
-# Same ordering as gcc6-toolchain, for the same reason.
-RUN make -j "$(nproc)" binutils gdb PREFIX="/opt/amiga-${GCC16_VERSION}"
-RUN make -j "$(nproc)" all PREFIX="/opt/amiga-${GCC16_VERSION}"
-
-FROM gcc16-toolchain AS gcc16
-ARG GCC16_VERSION=16.2
-RUN make all-sdk PREFIX="/opt/amiga-${GCC16_VERSION}"
+RUN make -j "$(nproc)" binutils gdb PREFIX="/opt/amiga-${GCC16_VERSION}" && \
+    make -j "$(nproc)" all PREFIX="/opt/amiga-${GCC16_VERSION}" && \
+    make all-sdk PREFIX="/opt/amiga-${GCC16_VERSION}" && \
+    rm -rf build-*
 
 # lha and gencrc: small host tools downstream `make dist` / ROM-checksum steps
 # call. Built here rather than taken from the toolchain prefix so they keep
