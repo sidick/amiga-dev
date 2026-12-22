@@ -179,7 +179,8 @@ ARG TARGETARCH
 ARG COPPERLINE_VERSION=1.5.0
 # renovate: datasource=pypi depName=amitools
 ARG AMITOOLS_VERSION=0.10.2
-ARG BUILD_GCC_VERSION=6.5.0b
+# Which compiler /opt/amiga (and so the default on PATH) points at.
+ARG BUILD_GCC_VERSION=16.2
 
 ENV DEBIAN_FRONTEND=noninteractive
 ENV PATH=/opt/amiga/bin:/opt/copperline/bin:$PATH
@@ -192,7 +193,7 @@ RUN apt-get update && \
     apt-get install -y --no-install-recommends \
       apt-utils ca-certificates curl file git python3 python3-pip srecord \
       wget autoconf automake bison flex g++ gcc gettext libgmpxx4ldbl \
-      libmpfr6 libmpc3 libncurses-dev make patch perl zip && \
+      libmpfr6 libmpc3 libncurses-dev make patch perl unzip zip && \
     rm -rf /var/lib/apt/lists/*
 
 COPY --from=gcc6 /opt/amiga-6.5.0b /opt/amiga-6.5.0b
