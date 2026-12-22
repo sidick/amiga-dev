@@ -115,11 +115,21 @@ jobs:
           name: hello-${{ matrix.arch }}
           path: hello-*-${{ matrix.arch }}.sha256
 
+      # Pushed by buildx itself, after the smoke test, rather than
+      # `docker tag` + `docker push` of the --load'ed image: GHCR rejected
+      # that push of the amd64 layers ("unknown blob"). Every layer is in the
+      # cache from the build above, so this is quick. Provenance/SBOM
+      # attestations are off so each arch tag stays a plain image manifest
+      # for `imagetools create` below to combine.
       - name: Push arch-specific tag
         run: |
           arch_tag="${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.version.outputs.version }}-${{ matrix.arch }}"
-          docker tag amiga-dev:local "$arch_tag"
-          docker push "$arch_tag"
+          docker buildx build \
+            --push \
+            --provenance=false --sbom=false \
+            -t "$arch_tag" \
+            --cache-from "type=gha,scope=tool-layer-${{ matrix.arch }}" \
+            .
           echo "$arch_tag" >> "$GITHUB_STEP_SUMMARY"
 
   reproducibility-gate:
