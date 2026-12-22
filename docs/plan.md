@@ -1,5 +1,13 @@
 # Plan: Shared Toolchain & CI Infrastructure (amiga-dev / amiga-workflows)
 
+> **Superseded (2026-12-21):** the `vendor/container-amiga-gcc` submodule
+> and the compiler-base layer described below are gone. The Dockerfile now
+> builds GCC 6.5.0b straight from Bebbo's `amiga-gcc` (commit + module-date
+> pins) and GCC 16.2 from AmigaPorts' `v16.2-rc28` release, in its own builder
+> stages, and per-SDK installs live in `sdks/`. The reproducibility argument
+> below still holds, with the Dockerfile `ARG` pins in place of the submodule
+> pin. This file is kept as the record of the original decisions.
+
 **Status:** Phases 0–4 complete. Phase 5 in progress: AmiRFB done, portfolio-wide Renovate rollout still pending.
 **Companion:** [`docs/phase0-decisions.md`](phase0-decisions.md) — every
 Phase 0 decision, corrected assumption, and open design note lives there;

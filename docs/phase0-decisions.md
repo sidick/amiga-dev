@@ -4,6 +4,14 @@ Answers to the Phase 0 TODOs from the shared-toolchain plan. Each entry is a
 decision plus the evidence it's based on, so it can be checked later without
 re-doing the research.
 
+> **Superseded (2026-12-21):** the `vendor/container-amiga-gcc` submodule
+> and the compiler-base layer described below are gone. The Dockerfile now
+> builds GCC 6.5.0b straight from Bebbo's `amiga-gcc` (commit + module-date
+> pins) and GCC 16.2 from AmigaPorts' `v16.2-rc28` release, in its own builder
+> stages, and per-SDK installs live in `sdks/`. The reproducibility argument
+> below still holds, with the Dockerfile `ARG` pins in place of the submodule
+> pin. This file is kept as the record of the original decisions.
+
 ## Pin the compiler base
 
 **Decision:** vendor `container-amiga-gcc` as a submodule pinned to commit

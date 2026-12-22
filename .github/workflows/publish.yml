@@ -1,11 +1,11 @@
 name: Publish amiga-dev image
 
-# Builds the compiler-base layer (vendor/container-amiga-gcc, pinned by the
-# submodule commit) and the tool layer (this repo's Dockerfile) natively on
-# each architecture - no QEMU cross-emulation, since compiling a full GCC
-# cross-toolchain from source under emulation is both slow and a poor
-# reproducibility baseline. See docs/phase0-decisions.md for why arm64 here
-# uses free public-repo GitHub-hosted runners rather than anything paid.
+# Builds the image (Dockerfile: GCC 6.5.0b from Bebbo's amiga-gcc and GCC 16.2
+# from AmigaPorts in builder stages, then the tool layer) natively on each architecture - no QEMU
+# cross-emulation, since compiling a full GCC cross-toolchain from source
+# under emulation is both slow and a poor reproducibility baseline. See
+# docs/phase0-decisions.md for why arm64 here uses free public-repo
+# GitHub-hosted runners rather than anything paid.
 on:
   push:
     tags: ["v*"]
@@ -18,8 +18,6 @@ on:
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}
-  BUILD_GCC_BRANCH: amiga6
-  BUILD_GCC_VERSION: 6.5.0b
 
 jobs:
   build:
@@ -38,8 +36,6 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@v7
-        with:
-          submodules: recursive
 
       - name: Resolve version
         id: version
@@ -51,10 +47,7 @@ jobs:
       # driver) is what makes cache-to/cache-from type=gha available - the
       # plain docker driver can't export to an external cache backend. Each
       # matrix leg gets its own builder instance implicitly (one per
-      # runner), so amd64 and arm64 never share a build context. Tradeoff:
-      # this driver's BuildKit runs isolated from the host dockerd, so it
-      # can't see images `--load`ed into the local image store - hence
-      # relaying compiler-base through GHCR below instead of a local tag.
+      # runner), so amd64 and arm64 never share a build context.
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
 
@@ -66,70 +59,60 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       # GCC-from-source is the single slowest step in this pipeline;
-      # mode=max caches every intermediate layer (not just the final image),
-      # so an unrelated tool-layer-only change doesn't pay to rebuild GCC.
-      # Scoped per-arch since amd64 and arm64 compiler-base layers are
-      # independently built and shouldn't share or clobber each other's
-      # cache entries. Pushed (not --load) to an internal tag, overwritten
-      # every run, purely as a relay so the tool-layer build below can pull
-      # it - not part of the published multi-arch surface.
-      #
-      # TODO: this leaves internal-compiler-base-{amd64,arm64} visible in
-      # the package's tag list. Acceptable for now; revisit hiding/pruning
-      # it later if it ever gets confusing (untagged-image cleanup policy,
-      # a separate GHCR package, etc).
-      - name: Build compiler-base layer
-        run: |
-          base_tag="${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:internal-compiler-base-${{ matrix.arch }}"
-          docker buildx build \
-            --push \
-            -f vendor/container-amiga-gcc/Containerfile \
-            -t "$base_tag" \
-            --build-arg BUILD_GCC_BRANCH="${BUILD_GCC_BRANCH}" \
-            --build-arg BUILD_GCC_VERSION="${BUILD_GCC_VERSION}" \
-            --cache-from "type=gha,scope=compiler-base-${{ matrix.arch }}" \
-            --cache-to "type=gha,mode=max,scope=compiler-base-${{ matrix.arch }}" \
-            vendor/container-amiga-gcc
-          echo "BASE_IMAGE=$base_tag" >> "$GITHUB_ENV"
-
+      # mode=max caches every intermediate layer (the gcc6 and gcc16 builder
+      # stages, not just the final image), so an unrelated tool-layer-only change
+      # doesn't pay to rebuild GCC. Scoped per-arch since the amd64 and
+      # arm64 layers are independently built and shouldn't share or clobber
+      # each other's cache entries.
       - name: Build tool layer
         run: |
           docker buildx build \
             --load \
             -t amiga-dev:local \
-            --build-arg BASE_IMAGE="${BASE_IMAGE}" \
-            --build-arg BUILD_GCC_VERSION="${BUILD_GCC_VERSION}" \
             --cache-from "type=gha,scope=tool-layer-${{ matrix.arch }}" \
             --cache-to "type=gha,mode=max,scope=tool-layer-${{ matrix.arch }}" \
             .
 
-      # Compiles and runs the same fixture (the compiler-base submodule's own
-      # test/hello.c) through GCC and vamos in one shot, so a broken GCC
-      # install and a broken amitools install each fail this the same way.
-      # Also checks the other tools every downstream repo's CI depends on
-      # are actually on PATH, not just present somewhere in the image.
+      # Compiles and runs the same fixture (test/hello.c) through each
+      # compiler and volamos in one shot, so a broken GCC install and a broken
+      # amitools install each fail this the same way. 6.5.0b is the default
+      # on PATH (/opt/amiga); 16.2 is selected by putting its bin first.
+      # 6.5.0b needs -noixemul to get a binary volamos can run; 16.2's default
+      # crt (newlib) needs no flag. Also checks the other tools every
+      # downstream repo's CI depends on are actually on PATH, not just
+      # present somewhere in the image.
       - name: Smoke test
         run: |
           mkdir -p smoke
-          cp vendor/container-amiga-gcc/test/hello.c smoke/hello.c
+          cp test/hello.c smoke/hello.c
           docker run --rm -v "$PWD/smoke:/work" -w /work amiga-dev:local sh -euc '
-            command -v m68k-amigaos-gcc
             command -v gencrc
+            command -v volamos
             command -v vamos
             command -v xdftool
             command -v copperline
-            m68k-amigaos-gcc -O2 -o hello hello.c
-            file hello | grep -q "AmigaOS object/library data\|Amiga.*executable"
-            vamos ./hello | grep -q "Hello world!"
             file /opt/copperline/bin/copperline
+            test "$(readlink /opt/amiga)" = /opt/amiga-6.5.0b
+            command -v m68k-amigaos-gcc | grep -q "^/opt/amiga/bin/"
+            for cc in 6.5.0b:-noixemul 16.2:; do
+              ver=${cc%%:*}
+              flags=${cc#*:}
+              PATH=/opt/amiga-$ver/bin:$PATH m68k-amigaos-gcc --version | head -1
+              PATH=/opt/amiga-$ver/bin:$PATH m68k-amigaos-gcc -O2 $flags -o hello-$ver hello.c
+              file hello-$ver | grep -q "AmigaOS object/library data\|Amiga.*executable"
+              volamos ./hello-$ver | grep -q "Hello world!"
+              vamos ./hello-$ver | grep -q "Hello world!"
+            done
           '
-          sha256sum smoke/hello | awk "{print \$1}" > "hello-${{ matrix.arch }}.sha256"
+          for ver in 6.5.0b 16.2; do
+            sha256sum "smoke/hello-$ver" | awk '{print $1}' > "hello-$ver-${{ matrix.arch }}.sha256"
+          done
 
-      - name: Upload reproducibility fixture
+      - name: Upload reproducibility fixtures
         uses: actions/upload-artifact@v7
         with:
           name: hello-${{ matrix.arch }}
-          path: hello-${{ matrix.arch }}.sha256
+          path: hello-*-${{ matrix.arch }}.sha256
 
       - name: Push arch-specific tag
         run: |
@@ -151,20 +134,72 @@ jobs:
 
       # The same source, compiled by two independently-built toolchains (one
       # hosted on amd64, one on arm64), must produce the identical m68k
-      # object. If this ever fails, that's signal that something host-arch-
-      # dependent leaked into the build (a timestamp, an embedded path) -
-      # not necessarily a real functional bug, but worth treating as one
-      # until proven otherwise.
+      # object - checked separately for each compiler in the image. If this
+      # ever fails, that's signal that something host-arch-dependent leaked
+      # into the build (a timestamp, an embedded path) - not necessarily a
+      # real functional bug, but worth treating as one until proven
+      # otherwise.
       - name: Compare m68k output across arches
         run: |
-          amd64=$(cat fixtures/hello-amd64/hello-amd64.sha256)
-          arm64=$(cat fixtures/hello-arm64/hello-arm64.sha256)
-          echo "amd64: $amd64"
-          echo "arm64: $arm64"
-          if [ "$amd64" != "$arm64" ]; then
-            echo "::error::cross-arch reproducibility gate failed: hello.c compiled to different output on amd64 vs arm64"
-            exit 1
-          fi
+          status=0
+          for ver in 6.5.0b 16.2; do
+            amd64=$(cat "fixtures/hello-amd64/hello-$ver-amd64.sha256")
+            arm64=$(cat "fixtures/hello-arm64/hello-$ver-arm64.sha256")
+            echo "$ver amd64: $amd64"
+            echo "$ver arm64: $arm64"
+            if [ "$amd64" != "$arm64" ]; then
+              echo "::error::cross-arch reproducibility gate failed: hello.c compiled with GCC $ver differs between amd64 and arm64"
+              status=1
+            fi
+          done
+          exit $status
+
+  # The GPL source of both compilers, as one archive per repository at the
+  # commits recorded in each prefix's MANIFEST.txt, attached to the GitHub
+  # release so the published binaries can be tied to their source. Runs after
+  # the gate so a failed build doesn't leave a half-described release. The
+  # `sources` target only clones and archives (reusing the amd64 cache for
+  # the clone layers), so it takes a few minutes, not a compiler build.
+  sources:
+    name: Publish source archives
+    needs: reproducibility-gate
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Resolve version
+        id: version
+        run: |
+          tag="${{ github.event.inputs.tag || github.ref_name }}"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Build source archives
+        run: |
+          docker buildx build \
+            --target sources \
+            --output type=local,dest=sources \
+            --cache-from "type=gha,scope=tool-layer-amd64" \
+            .
+          (cd sources && sha256sum -- * > SHA256SUMS)
+          ls -l sources
+
+      # A pre-release tag (a version with a "-") makes a pre-release, so it
+      # doesn't become the "latest" release either.
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${{ steps.version.outputs.tag }}"
+          case "$tag" in *-*) pre=--prerelease ;; *) pre= ;; esac
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "$tag" --generate-notes $pre
+          gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber sources/*
 
   manifest:
     name: Publish multi-arch manifest
@@ -176,20 +211,27 @@ jobs:
       attestations: write
       id-token: write
     steps:
+      # A pre-release (any version with a "-", e.g. 2.0.0-rc1) gets only its
+      # own exact tag: it must not move the floating 2.0 / 2 / latest tags
+      # downstream repos consume. That makes a workflow_dispatch dry run of
+      # the whole pipeline safe.
       - name: Resolve version and tag fanout
         id: version
         run: |
           tag="${{ github.event.inputs.tag || github.ref_name }}"
           version="${tag#v}"
-          major="${version%%.*}"
-          minor="${version%.*}"
           {
             echo "version=$version"
             echo "tags<<EOF"
             echo "$version"
-            echo "$minor"
-            echo "$major"
-            echo "latest"
+            case "$version" in
+              *-*) ;;
+              *)
+                echo "${version%.*}"
+                echo "${version%%.*}"
+                echo "latest"
+                ;;
+            esac
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
 

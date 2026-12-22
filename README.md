@@ -13,32 +13,43 @@ Run `scripts/print-pins.sh` for the exact, current pins — that's the source
 of truth; nothing here is hand-copied because hand-copied version lists go
 stale the moment a pin moves. In short:
 
-- The m68k-amigaos GCC cross-toolchain, from a pinned commit of
-  [`reinauer/container-amiga-gcc`](https://github.com/reinauer/container-amiga-gcc)
-  (`vendor/container-amiga-gcc`, a submodule) at `/opt/amiga`.
-- `amitools[vamos]`, pinned to a specific PyPI release (needed by 2+
-  downstream repos' host-side tests).
+- Two m68k-amigaos cross-compilers, each built in the Dockerfile's own
+  builder stages with the NDK 3.2 and the standard SDKs (`make all-sdk`):
+  GCC 6.5.0b from
+  [Bebbo's amiga-gcc](https://franke.ms/git/bebbo/amiga-gcc) at
+  `/opt/amiga-6.5.0b` (the default: `/opt/amiga` points at it, plus the extra
+  SDKs in `sdks/`), and GCC 16.2 from AmigaPorts'
+  [`v16.2-rc28`](https://github.com/AmigaPorts/m68k-amigaos-gcc/releases/tag/v16.2-rc28)
+  at `/opt/amiga-16.2`. Use 16.2 with `PATH=/opt/amiga-16.2/bin:$PATH`.
+- `lha` and `gencrc`, built from pinned commits.
+- [`volamos`](https://github.com/sidick/volamos), the API-level AmigaOS
+  runtime for running m68k CLI binaries on the host (copied from its own
+  image), the default runner. amitools' `vamos` is installed alongside it
+  for comparing the two.
+- `amitools[vamos]` (`vamos`, `xdftool`, `romtool`, `rdbtool`, ...), pinned
+  to a specific PyPI release (needed by 2+ downstream repos' host-side
+  tests).
 - `mesa-vulkan-drivers` (lavapipe), for Copperline's headless Vulkan init
   (needed by 2+ downstream repos' on-target smoke tests).
 - Copperline, on `PATH` at `/opt/copperline/bin/copperline`.
 
 ## Pin-bump procedure
 
-Every pin lives in exactly one of two places:
+Every pin is an `ARG` near the top of the `Dockerfile` (or, for extra SDKs,
+the top of its `sdks/<name>.sh`), and `scripts/print-pins.sh` lists them.
+Renovate raises PRs for the annotated ones (Copperline, amitools, base
+image, AmiSSL); the rest are bumped by hand:
 
-- **Compiler toolchain** (GCC branch/version, vasm/vlink/binutils/etc.): the
-  `vendor/container-amiga-gcc` submodule commit, plus
-  `BUILD_GCC_BRANCH`/`BUILD_GCC_VERSION` in `.github/workflows/publish.yml`
-  and the local build command below. Bump by pointing the submodule at a new
-  commit (`cd vendor/container-amiga-gcc && git fetch && git checkout
-  <sha>`), not by editing files inside it. If the bump changes
-  `BUILD_GCC_VERSION`, update `Dockerfile`'s matching `ARG
-  BUILD_GCC_VERSION` default too - the tool layer `COPY`s
-  `/opt/amiga-${BUILD_GCC_VERSION}` out of the compiler-base build stage by
-  that exact path, so a mismatch here fails the build with a "not found"
-  error on the `COPY --from=compiler-base` step.
-- **Everything else** (Copperline, amitools): an `ARG ..._VERSION` default
-  near the top of `Dockerfile`.
+- **GCC 6.5.0b build system:** `BEBBO_AMIGA_GCC_COMMIT` (amiga-gcc itself)
+  and `pins/gcc6-modules.txt` (the commit of every module it clones, since
+  amiga-gcc has no release tags). To move: set the new commit, empty the
+  module lines of the pins file, build once (module heads are used), and
+  copy the module lines from the built image's manifest back in:
+  `docker run --rm amiga-dev:local cat /opt/amiga-6.5.0b/MANIFEST.txt`.
+- **GCC 16.2:** `GCC16_RELEASE_TAG` (and `GCC16_VERSION` for the prefix
+  name); the release tag fixes every module.
+- **`lha` / `gencrc`:** `LHA_COMMIT` / `GENCRC_COMMIT`.
+- **Extra SDKs:** version *and* `*_SHA256` in the SDK's script.
 
 After bumping any pin: build locally first (below), then push a `vX.Y.Z`
 tag to trigger `publish.yml`, which builds both architectures natively,
@@ -46,27 +57,38 @@ runs the smoke tests, checks the cross-arch reproducibility gate, and (only
 if all of that passes) publishes the multi-arch manifest and moves the
 floating `vX`/`vX.Y`/`latest` tags.
 
+### Adding an SDK
+
+Drop `sdks/<name>.sh` in place (see `sdks/amissl.sh`): pin a version and a
+SHA-256, `. lib.sh`, then `fetch_lha` / `install_tree`. `install-all.sh`
+picks it up. The NDK and the standard SDKs come from the compiler's own
+`make all-sdk` and don't belong there.
+
+## Provenance and source
+
+Each compiler prefix carries a `MANIFEST.txt`
+(`/opt/amiga-6.5.0b/MANIFEST.txt`, `/opt/amiga-16.2/MANIFEST.txt`): the
+commit of amiga-gcc and of every module it was built from, and the SHA-256
+of every SDK archive it downloaded. The matching source, one `.tar.xz` per
+repository named `gcc-<version>-<module>.tar.xz`, is attached to each GitHub
+release with a `SHA256SUMS` file. To produce the archives locally:
+`docker buildx build --target sources -o type=local,dest=out .`
+
 ## Building locally on the Mac
 
 Docker Desktop on Apple Silicon runs the `linux/arm64` daemon natively, so a
-local build exercises the same arm64 path CI does - debug Containerfile
+local build exercises the same arm64 path CI does - debug Dockerfile
 breakage here, not through CI logs:
 
 ```sh
-git submodule update --init --recursive
-
-docker build \
-  -f vendor/container-amiga-gcc/Containerfile \
-  -t amiga-dev-compiler-base:local \
-  --build-arg BUILD_GCC_BRANCH=amiga6 \
-  --build-arg BUILD_GCC_VERSION=6.5.0b \
-  vendor/container-amiga-gcc
-
-docker build -t amiga-dev:local \
-  --build-arg BASE_IMAGE=amiga-dev-compiler-base:local \
-  --build-arg BUILD_GCC_VERSION=6.5.0b \
-  .
+docker build -t amiga-dev:local .
 ```
+
+The `gcc6-src` stage can be built on its own (`--target gcc6-src`) to get a
+shell in the fetched source tree when the toolchain build fails; the
+toolchain's own logs are in `log/` there. Note the toolchain Makefile races
+under `make -j` (binutils/gdb installs against libnix, and `all-sdk`
+against itself), which is why the Dockerfile orders those steps.
 
 Pulling the published image is architecture-transparent - Docker resolves
 the right manifest automatically:
