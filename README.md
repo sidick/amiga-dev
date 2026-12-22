@@ -15,12 +15,14 @@ stale the moment a pin moves. In short:
 
 - Two m68k-amigaos cross-compilers, each built in the Dockerfile's own
   builder stages with the NDK 3.2 and the standard SDKs (`make all-sdk`):
-  GCC 6.5.0b from
-  [Bebbo's amiga-gcc](https://franke.ms/git/bebbo/amiga-gcc) at
-  `/opt/amiga-6.5.0b` (the default: `/opt/amiga` points at it, plus the extra
-  SDKs in `sdks/`), and GCC 16.2 from AmigaPorts'
+  GCC 16.2 from AmigaPorts'
   [`v16.2-rc28`](https://github.com/AmigaPorts/m68k-amigaos-gcc/releases/tag/v16.2-rc28)
-  at `/opt/amiga-16.2`. Use 16.2 with `PATH=/opt/amiga-16.2/bin:$PATH`.
+  at `/opt/amiga-16.2` (the default: `/opt/amiga` points at it), and GCC
+  6.5.0b from [Bebbo's amiga-gcc](https://franke.ms/git/bebbo/amiga-gcc) at
+  `/opt/amiga-6.5.0b`, plus the extra SDKs in `sdks/`. Use 6.5.0b with
+  `PATH=/opt/amiga-6.5.0b/bin:$PATH` (and `-noixemul` for a libnix binary).
+  16.2's libnix (`-mcrt=nix20`, `-noixemul`) does not link on rc28; use its
+  default newlib crt.
 - `lha` and `gencrc`, built from pinned commits.
 - [`volamos`](https://github.com/sidick/volamos), the API-level AmigaOS
   runtime for running m68k CLI binaries on the host (copied from its own

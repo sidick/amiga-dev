@@ -75,8 +75,8 @@ jobs:
 
       # Compiles and runs the same fixture (test/hello.c) through each
       # compiler and volamos in one shot, so a broken GCC install and a broken
-      # amitools install each fail this the same way. 6.5.0b is the default
-      # on PATH (/opt/amiga); 16.2 is selected by putting its bin first.
+      # amitools install each fail this the same way. 16.2 is the default
+      # on PATH (/opt/amiga); 6.5.0b is selected by putting its bin first.
       # 6.5.0b needs -noixemul to get a binary volamos can run; 16.2's default
       # crt (newlib) needs no flag. Also checks the other tools every
       # downstream repo's CI depends on are actually on PATH, not just
@@ -92,8 +92,9 @@ jobs:
             command -v xdftool
             command -v copperline
             file /opt/copperline/bin/copperline
-            test "$(readlink /opt/amiga)" = /opt/amiga-6.5.0b
+            test "$(readlink /opt/amiga)" = /opt/amiga-16.2
             command -v m68k-amigaos-gcc | grep -q "^/opt/amiga/bin/"
+            m68k-amigaos-gcc --version | grep -q "16\.2"
             for cc in 6.5.0b:-noixemul 16.2:; do
               ver=${cc%%:*}
               flags=${cc#*:}
