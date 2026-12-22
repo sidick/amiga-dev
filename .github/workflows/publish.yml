@@ -64,14 +64,18 @@ jobs:
       # doesn't pay to rebuild GCC. Scoped per-arch since the amd64 and
       # arm64 layers are independently built and shouldn't share or clobber
       # each other's cache entries.
+      # docker/build-push-action rather than a `docker buildx build` in a run
+      # step: the gha cache backend needs the runner's cache token, which only
+      # actions get (a plain shell step silently built with no cache at all).
       - name: Build tool layer
-        run: |
-          docker buildx build \
-            --load \
-            -t amiga-dev:local \
-            --cache-from "type=gha,scope=tool-layer-${{ matrix.arch }}" \
-            --cache-to "type=gha,mode=max,scope=tool-layer-${{ matrix.arch }}" \
-            .
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          load: true
+          provenance: false
+          tags: amiga-dev:local
+          cache-from: type=gha,scope=tool-layer-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=tool-layer-${{ matrix.arch }}
 
       # Compiles and runs the same fixture (test/hello.c) through each
       # compiler and volamos in one shot, so a broken GCC install and a broken
@@ -122,15 +126,18 @@ jobs:
       # attestations are off so each arch tag stays a plain image manifest
       # for `imagetools create` below to combine.
       - name: Push arch-specific tag
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: true
+          provenance: false
+          sbom: false
+          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.version.outputs.version }}-${{ matrix.arch }}
+          cache-from: type=gha,scope=tool-layer-${{ matrix.arch }}
+
+      - name: Record pushed tag
         run: |
-          arch_tag="${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.version.outputs.version }}-${{ matrix.arch }}"
-          docker buildx build \
-            --push \
-            --provenance=false --sbom=false \
-            -t "$arch_tag" \
-            --cache-from "type=gha,scope=tool-layer-${{ matrix.arch }}" \
-            .
-          echo "$arch_tag" >> "$GITHUB_STEP_SUMMARY"
+          echo "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.version.outputs.version }}-${{ matrix.arch }}" >> "$GITHUB_STEP_SUMMARY"
 
   reproducibility-gate:
     name: Cross-arch reproducibility gate
@@ -190,12 +197,16 @@ jobs:
         uses: docker/setup-buildx-action@v4
 
       - name: Build source archives
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          target: sources
+          outputs: type=local,dest=sources
+          provenance: false
+          cache-from: type=gha,scope=tool-layer-amd64
+
+      - name: Checksum source archives
         run: |
-          docker buildx build \
-            --target sources \
-            --output type=local,dest=sources \
-            --cache-from "type=gha,scope=tool-layer-amd64" \
-            .
           (cd sources && sha256sum -- * > SHA256SUMS)
           ls -l sources
 
