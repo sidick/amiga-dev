@@ -14,6 +14,15 @@ on:
       tag:
         description: "Version to publish, e.g. v1.0.0"
         required: true
+  # Called by auto-release.yml after it tags a pin bump. A tag pushed with the
+  # default GITHUB_TOKEN can't start a workflow run of its own, so the push
+  # trigger above never fires for an automatic release.
+  workflow_call:
+    inputs:
+      tag:
+        description: "Version to publish, e.g. v1.0.0"
+        required: true
+        type: string
 
 env:
   REGISTRY: ghcr.io
@@ -40,7 +49,7 @@ jobs:
       - name: Resolve version
         id: version
         run: |
-          tag="${{ github.event.inputs.tag || github.ref_name }}"
+          tag="${{ inputs.tag || github.ref_name }}"
           echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
 
       # The docker-container driver (as opposed to buildx's default "docker"
@@ -190,7 +199,7 @@ jobs:
       - name: Resolve version
         id: version
         run: |
-          tag="${{ github.event.inputs.tag || github.ref_name }}"
+          tag="${{ inputs.tag || github.ref_name }}"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
       - name: Set up Docker Buildx
@@ -240,7 +249,7 @@ jobs:
       - name: Resolve version and tag fanout
         id: version
         run: |
-          tag="${{ github.event.inputs.tag || github.ref_name }}"
+          tag="${{ inputs.tag || github.ref_name }}"
           version="${tag#v}"
           {
             echo "version=$version"

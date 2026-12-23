@@ -1,0 +1,98 @@
+name: Auto-release on pin change
+
+# Merging a pin bump (a Renovate PR, or a hand-edited ARG) changes what the
+# image contains but publishes nothing: publish.yml only runs off a pushed
+# `v*` tag, so the floating `vX`/`vX.Y`/`latest` tags downstream repos consume
+# stay on the previous build until someone remembers to cut a tag. They didn't
+# (v2.0.0 vs the merged volamos bump), so this does it: any push to main that
+# touches image content tags the next patch version and publishes it.
+#
+# The paths filter is "does this change the bytes in the image" - docs, README
+# and CI changes don't, and shouldn't burn a ~1h two-arch compiler build.
+# Publish anyway with the workflow_dispatch below (or by pushing a tag by hand
+# for a minor/major bump; this only ever moves the patch component).
+on:
+  push:
+    branches: [main]
+    paths:
+      - Dockerfile
+      - sdks/**
+      - pins/**
+      - scripts/**
+  workflow_dispatch:
+
+concurrency:
+  group: auto-release
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    name: Tag next patch version
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.next.outputs.tag }}
+    steps:
+      # Full history + tags: the next version is derived from the existing
+      # ones, so a shallow clone has nothing to count from.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Compute next patch version
+        id: next
+        run: |
+          set -euo pipefail
+          # Latest *stable* tag: pre-releases (v2.0.1-rc1) are dry runs that
+          # deliberately don't move the floating tags, so they don't define
+          # where the next release goes either. v:refname sorts numerically,
+          # so v2.0.10 > v2.0.9.
+          # `|| true` because under pipefail both a no-match grep and a
+          # head-closed-the-pipe git are non-zero; an empty result is the real
+          # error condition and is checked below.
+          latest=$(git tag --list 'v*' --sort=-v:refname | grep -v -- '-' | head -1 || true)
+          if [ -z "$latest" ]; then
+            echo "::error::no stable vX.Y.Z tag to bump from; push the first release tag by hand"
+            exit 1
+          fi
+          version="${latest#v}"
+          major="${version%%.*}"
+          rest="${version#*.}"
+          minor="${rest%%.*}"
+          patch="${rest#*.}"
+          tag="v$major.$minor.$((patch + 1))"
+          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+            echo "::error::$tag already exists (bumped from $latest)"
+            exit 1
+          fi
+          echo "$latest -> $tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Push the tag
+        env:
+          TAG: ${{ steps.next.outputs.tag }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$TAG" -m "$TAG: automatic release for $(git log -1 --pretty=%s)"
+          git push origin "refs/tags/$TAG"
+
+  # Calling publish.yml as a reusable workflow rather than relying on the tag
+  # push above to fire its `on: push: tags` trigger: a tag pushed with the
+  # default GITHUB_TOKEN deliberately does not start another workflow run, so
+  # that trigger would never fire here and the tag would sit unpublished -
+  # exactly the failure this workflow exists to fix.
+  publish:
+    name: Publish
+    needs: tag
+    permissions:
+      contents: write
+      packages: write
+      attestations: write
+      id-token: write
+    uses: ./.github/workflows/publish.yml
+    with:
+      tag: ${{ needs.tag.outputs.tag }}
+    secrets: inherit

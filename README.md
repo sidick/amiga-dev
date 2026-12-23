@@ -40,7 +40,8 @@ stale the moment a pin moves. In short:
 Every pin is an `ARG` near the top of the `Dockerfile` (or, for extra SDKs,
 the top of its `sdks/<name>.sh`), and `scripts/print-pins.sh` lists them.
 Renovate raises PRs for the annotated ones (Copperline, amitools, base
-image, AmiSSL); the rest are bumped by hand:
+image, AmiSSL, the `volamos` stage's tag and digest); the rest are bumped by
+hand:
 
 - **GCC 6.5.0b build system:** `BEBBO_AMIGA_GCC_COMMIT` (amiga-gcc itself)
   and `pins/gcc6-modules.txt` (the commit of every module it clones, since
@@ -53,11 +54,20 @@ image, AmiSSL); the rest are bumped by hand:
 - **`lha` / `gencrc`:** `LHA_COMMIT` / `GENCRC_COMMIT`.
 - **Extra SDKs:** version *and* `*_SHA256` in the SDK's script.
 
-After bumping any pin: build locally first (below), then push a `vX.Y.Z`
-tag to trigger `publish.yml`, which builds both architectures natively,
-runs the smoke tests, checks the cross-arch reproducibility gate, and (only
-if all of that passes) publishes the multi-arch manifest and moves the
-floating `vX`/`vX.Y`/`latest` tags.
+After bumping any pin: build locally first (below), then land it on `main`.
+`auto-release.yml` tags the next patch version for you (any push to `main`
+touching `Dockerfile`, `sdks/`, `pins/` or `scripts/` - i.e. anything that
+changes the image's contents, so a merged Renovate PR releases itself) and
+calls `publish.yml`, which builds both architectures natively, runs the smoke
+tests, checks the cross-arch reproducibility gate, and (only if all of that
+passes) publishes the multi-arch manifest and moves the floating
+`vX`/`vX.Y`/`latest` tags.
+
+Auto-release only ever moves the patch component. For a minor or major bump,
+or to republish after a docs/CI-only change, push the `vX.Y.Z` tag by hand -
+`publish.yml` still runs off a pushed `v*` tag, and off `workflow_dispatch`
+for a pre-release dry run (`v2.1.0-rc1`, which doesn't move the floating
+tags).
 
 ### Adding an SDK
 
