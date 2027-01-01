@@ -178,7 +178,7 @@ ARG TARGETARCH
 # renovate: datasource=github-releases depName=CopperlineHQ/Copperline extractVersion=^v(?<version>.+)$
 ARG COPPERLINE_VERSION=1.5.0
 # renovate: datasource=pypi depName=amitools
-ARG AMITOOLS_VERSION=0.10.2
+ARG AMITOOLS_VERSION=0.11.0
 # Which compiler /opt/amiga (and so the default on PATH) points at.
 ARG BUILD_GCC_VERSION=16.2
 
