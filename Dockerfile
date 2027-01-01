@@ -170,7 +170,7 @@ RUN git init -q /src/gencrc && cd /src/gencrc && \
 # Taken from its own multi-arch image (a single static musl binary, so it runs
 # on this ubuntu base unchanged) rather than rebuilt; Renovate bumps the tag
 # and digest like any other FROM.
-FROM ghcr.io/sidick/volamos:v0.28.0@sha256:ed160f1ec1650bf6a8b9b9111aaee0646ab9f22ba69873afd724693a1296f48e AS volamos
+FROM ghcr.io/sidick/volamos:v0.29.0@sha256:7b3cd66646c1a03e14ee1d875be84104b7704029ec8281442d2c35bb04610257 AS volamos
 
 FROM ubuntu:26.04
 
